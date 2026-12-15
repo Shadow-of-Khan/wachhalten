@@ -4,6 +4,10 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Wachhalten</title>
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-192.png">
+<meta name="theme-color" content="#1f8f5f">
 <style>
   :root{color-scheme:light dark}
   body{font-family:system-ui,sans-serif;max-width:480px;margin:0 auto;padding:20px}
@@ -17,6 +21,7 @@
 </head>
 <body>
 <h1>Wachhalten</h1>
+<p><button id="install" style="width:100%">📲 App installieren</button></p>
 <p id="auto" style="padding:16px;border-radius:10px;border:2px solid #8886;white-space:pre-line">Automatik: noch nicht verbunden</p>
 <button id="alle">Alle anpingen</button>
 <p id="letzter"></p>
@@ -160,6 +165,17 @@ $("verbinden").onclick = () => {
 
 document.addEventListener("visibilitychange", () => { if (!document.hidden) status(); });
 status();
+let angebot = null;
+if (matchMedia("(display-mode: standalone)").matches) $("install").hidden = true;
+addEventListener("beforeinstallprompt", e => { e.preventDefault(); angebot = e; });
+addEventListener("appinstalled", () => { $("install").hidden = true; });
+$("install").onclick = async () => {
+  if (!angebot) return alert("Öffne das Browsermenü (⋮) und wähle „App installieren“ oder „Zum Startbildschirm hinzufügen“. Eventuell ist die App schon installiert.");
+  angebot.prompt();
+  await angebot.userChoice;
+  angebot = null;
+};
+
 zeichne();
 </script>
 </body>
