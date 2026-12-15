@@ -17,6 +17,7 @@
 </head>
 <body>
 <h1>Wachhalten</h1>
+<p id="auto" style="padding:16px;border-radius:10px;border:2px solid #8886;white-space:pre-line">Automatik: noch nicht verbunden</p>
 <button id="alle">Alle anpingen</button>
 <p id="letzter"></p>
 <ul id="liste"></ul>
@@ -35,7 +36,12 @@
   <p><textarea id="liste-text" rows="8" style="width:100%" placeholder="URL Key Name (eine App pro Zeile)"></textarea></p>
   <button id="import">Importieren</button>
 </details>
-<small>URLs und Keys bleiben nur in diesem Browser gespeichert.</small>
+<details>
+  <summary>GitHub-Status verbinden</summary>
+  <p><input id="token" type="password" placeholder="github_pat_..." autocomplete="off"></p>
+  <button id="verbinden">Verbinden</button>
+</details>
+<small>URLs, Keys und Token bleiben nur in diesem Browser gespeichert.</small>
 
 <script>
 const $ = id => document.getElementById(id);
@@ -119,6 +125,41 @@ $("import").onclick = () => {
   alert(neu + " übernommen" + (falsch ? ", " + falsch + " Zeilen fehlerhaft" : ""));
 };
 
+const RUNS = "https://api.github.com/repos/Shadow-of-Khan/wachhalten-auto/actions/workflows/wachhalten.yml/runs?per_page=1";
+
+function zeigeAuto(text, farbe = "#8886") {
+  $("auto").textContent = text;
+  $("auto").style.borderColor = farbe;
+}
+
+async function status() {
+  const token = lies("token", "");
+  if (!token) return;
+  zeigeAuto("Automatik: wird geprüft …");
+  try {
+    const r = await fetch(RUNS, { headers: { Authorization: "Bearer " + token }, cache: "no-store", signal: AbortSignal.timeout(15000) });
+    if (r.status === 401) return zeigeAuto("⚠️ Token ungültig oder abgelaufen", "#d80");
+    if (!r.ok) return zeigeAuto("⚠️ GitHub-Fehler " + r.status + " (Rechte vom Token prüfen)", "#d80");
+    const lauf = (await r.json()).workflow_runs[0];
+    if (!lauf) return zeigeAuto("Noch kein Lauf vorhanden");
+    const wann = "\n" + new Date(lauf.created_at).toLocaleString("de-DE") + (lauf.event === "schedule" ? " (automatisch)" : " (von Hand)");
+    if (lauf.status !== "completed") return zeigeAuto("⏳ Läuft gerade" + wann);
+    if (lauf.conclusion !== "success") return zeigeAuto("❌ Letzter Lauf fehlgeschlagen" + wann, "#c33");
+    if (Date.now() - new Date(lauf.created_at) > 36 * 3600e3) return zeigeAuto("⚠️ Lange kein Lauf mehr" + wann, "#d80");
+    zeigeAuto("✅ Automatik läuft" + wann, "#1f8f5f");
+  } catch { zeigeAuto("⚠️ GitHub nicht erreichbar", "#d80"); }
+}
+
+$("verbinden").onclick = () => {
+  const t = $("token").value.trim();
+  if (!t.startsWith("github_pat_")) return alert("Bitte einen Fine-grained Token verwenden (beginnt mit github_pat_).");
+  schreib("token", t);
+  $("token").value = "";
+  status();
+};
+
+document.addEventListener("visibilitychange", () => { if (!document.hidden) status(); });
+status();
 zeichne();
 </script>
 </body>
