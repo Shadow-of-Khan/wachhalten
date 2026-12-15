@@ -1,0 +1,125 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Wachhalten</title>
+<style>
+  :root{color-scheme:light dark}
+  body{font-family:system-ui,sans-serif;max-width:480px;margin:0 auto;padding:20px}
+  button,input{font:inherit;padding:12px;border-radius:10px;border:1px solid #8886;box-sizing:border-box}
+  input{width:100%;margin-bottom:8px}
+  #alle{width:100%;font-size:1.3rem;padding:22px;background:#1f8f5f;color:#fff;border:0}
+  li{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:10px 0;border-bottom:1px solid #8884}
+  ul{list-style:none;padding:0}
+  small{opacity:.7;display:block}
+</style>
+</head>
+<body>
+<h1>Wachhalten</h1>
+<button id="alle">Alle anpingen</button>
+<p id="letzter"></p>
+<ul id="liste"></ul>
+
+<details>
+  <summary>Projekt hinzufügen</summary>
+  <form id="neu">
+    <p><input id="name" placeholder="Name der App" required></p>
+    <input id="url" type="url" placeholder="https://xxxx.supabase.co" required>
+    <input id="key" placeholder="Publishable oder anon Key" required autocomplete="off">
+    <button>Speichern</button>
+  </form>
+</details>
+<details>
+  <summary>Mehrere auf einmal einfügen</summary>
+  <p><textarea id="liste-text" rows="8" style="width:100%" placeholder="URL Key Name (eine App pro Zeile)"></textarea></p>
+  <button id="import">Importieren</button>
+</details>
+<small>URLs und Keys bleiben nur in diesem Browser gespeichert.</small>
+
+<script>
+const $ = id => document.getElementById(id);
+const lies = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d } catch { return d } };
+const schreib = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)) } catch { alert("Speichern nicht möglich (privater Modus?)") } };
+let projekte = lies("projekte", []);
+
+function istGeheim(key) {
+  if (key.startsWith("sb_secret_")) return true;
+  try { return JSON.parse(atob(key.split(".")[1].replace(/-/g, "+").replace(/_/g, "/"))).role === "service_role" }
+  catch { return false }
+}
+
+function zeichne(status = []) {
+  $("liste").replaceChildren(...projekte.map((p, i) => {
+    const li = document.createElement("li");
+    const text = document.createElement("span");
+    text.textContent = p.name;
+    const s = document.createElement("small");
+    s.textContent = status[i] || "";
+    text.append(s);
+    const weg = document.createElement("button");
+    weg.textContent = "✕";
+    weg.setAttribute("aria-label", p.name + " entfernen");
+    weg.onclick = () => {
+      if (!confirm(p.name + " entfernen?")) return;
+      projekte.splice(i, 1); schreib("projekte", projekte); zeichne();
+    };
+    li.append(text, weg);
+    return li;
+  }));
+  const t = lies("letzter", null);
+  $("letzter").textContent = t ? "Zuletzt: " + new Date(t).toLocaleString("de-DE") : "Noch nie ausgeführt.";
+}
+
+async function ping(p) {
+  try {
+    const r = await fetch(p.url + "/rest/v1/keepalive?select=id", {
+      headers: { apikey: p.key }, cache: "no-store", signal: AbortSignal.timeout(15000)
+    });
+    if (!r.ok) return "❌ Fehler " + r.status + " (Tabelle und Key prüfen)";
+    const zeilen = await r.json();
+    return zeilen.length ? "✅ wach" : "⚠️ Antwort leer (SQL prüfen)";
+  } catch { return "❌ nicht erreichbar (pausiert?)" }
+}
+
+$("alle").onclick = async () => {
+  if (!projekte.length) return alert("Erst ein Projekt hinzufügen.");
+  $("alle").disabled = true;
+  zeichne(projekte.map(() => "läuft …"));
+  const ergebnis = await Promise.all(projekte.map(ping));
+  if (ergebnis.some(e => e.startsWith("✅"))) schreib("letzter", Date.now());
+  zeichne(ergebnis);
+  $("alle").disabled = false;
+};
+
+$("neu").onsubmit = e => {
+  e.preventDefault();
+  const key = $("key").value.trim();
+  if (istGeheim(key)) return alert("Das ist ein geheimer Key. Bitte nur den Publishable- oder anon-Key verwenden.");
+  projekte.push({ name: $("name").value.trim(), url: new URL($("url").value.trim()).origin, key });
+  schreib("projekte", projekte);
+  e.target.reset();
+  zeichne();
+};
+
+$("import").onclick = () => {
+  let neu = 0, falsch = 0;
+  for (const zeile of $("liste-text").value.split("\n")) {
+    if (!zeile.trim()) continue;
+    const [url, key, ...name] = zeile.trim().split(/\s+/);
+    if (!/^https:\/\/[a-z0-9]+\.supabase\.co\/?$/.test(url) || !key || istGeheim(key)) { falsch++; continue; }
+    const p = { name: name.join(" ") || new URL(url).hostname, url: new URL(url).origin, key };
+    const i = projekte.findIndex(x => x.url === p.url);
+    if (i < 0) projekte.push(p); else projekte[i] = p;
+    neu++;
+  }
+  schreib("projekte", projekte);
+  if (!falsch) $("liste-text").value = "";
+  zeichne();
+  alert(neu + " übernommen" + (falsch ? ", " + falsch + " Zeilen fehlerhaft" : ""));
+};
+
+zeichne();
+</script>
+</body>
+</html>
