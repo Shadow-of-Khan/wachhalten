@@ -42,11 +42,11 @@
   <button id="import">Importieren</button>
 </details>
 <details>
-  <summary>GitHub-Status verbinden</summary>
-  <p><input id="token" type="password" placeholder="github_pat_..." autocomplete="off"></p>
+  <summary>Status von cron-job.org verbinden</summary>
+  <p><input id="token" type="password" placeholder="API-Schlüssel von cron-job.org" autocomplete="off"></p>
   <button id="verbinden">Verbinden</button>
 </details>
-<small>URLs, Keys und Token bleiben nur in diesem Browser gespeichert.</small>
+<small>URLs, Keys und Schlüssel bleiben nur in diesem Browser gespeichert.</small>
 
 <script>
 const $ = id => document.getElementById(id);
@@ -130,7 +130,7 @@ $("import").onclick = () => {
   alert(neu + " übernommen" + (falsch ? ", " + falsch + " Zeilen fehlerhaft" : ""));
 };
 
-const RUNS = "https://api.github.com/repos/Shadow-of-Khan/wachhalten-auto/actions/workflows/wachhalten.yml/runs?per_page=1";
+const FEHLER = {2:"DNS-Fehler",3:"keine Verbindung",4:"HTTP-Fehler",5:"Zeitüberschreitung",6:"zu große Antwort",7:"ungültige URL",8:"interner Fehler",9:"unbekannter Fehler"};
 
 function zeigeAuto(text, farbe = "#8886") {
   $("auto").textContent = text;
@@ -138,33 +138,41 @@ function zeigeAuto(text, farbe = "#8886") {
 }
 
 async function status() {
-  const token = lies("token", "");
-  if (!token) return;
+  const key = lies("cronkey", "");
+  if (!key) return zeigeAuto("Automatik: noch nicht verbunden");
   zeigeAuto("Automatik: wird geprüft …");
   try {
-    const r = await fetch(RUNS, { headers: { Authorization: "Bearer " + token }, cache: "no-store", signal: AbortSignal.timeout(15000) });
-    if (r.status === 401) return zeigeAuto("⚠️ Token ungültig oder abgelaufen", "#d80");
-    if (!r.ok) return zeigeAuto("⚠️ GitHub-Fehler " + r.status + " (Rechte vom Token prüfen)", "#d80");
-    const lauf = (await r.json()).workflow_runs[0];
-    if (!lauf) return zeigeAuto("Noch kein Lauf vorhanden");
-    const wann = "\n" + new Date(lauf.created_at).toLocaleString("de-DE") + (lauf.event === "schedule" ? " (automatisch)" : " (von Hand)");
-    if (lauf.status !== "completed") return zeigeAuto("⏳ Läuft gerade" + wann);
-    if (lauf.conclusion !== "success") return zeigeAuto("❌ Letzter Lauf fehlgeschlagen" + wann, "#c33");
-    if (Date.now() - new Date(lauf.created_at) > 36 * 3600e3) return zeigeAuto("⚠️ Lange kein Lauf mehr" + wann, "#d80");
-    zeigeAuto("✅ Automatik läuft" + wann, "#1f8f5f");
-  } catch { zeigeAuto("⚠️ GitHub nicht erreichbar", "#d80"); }
+    const r = await fetch("https://api.cron-job.org/jobs", { headers: { Authorization: "Bearer " + key }, cache: "no-store", signal: AbortSignal.timeout(15000) });
+    if (r.status === 401 || r.status === 403) return zeigeAuto("⚠️ API-Schlüssel ungültig", "#d80");
+    if (r.status === 429) return zeigeAuto("⚠️ Zu viele Anfragen, kurz warten", "#d80");
+    if (!r.ok) return zeigeAuto("⚠️ cron-job.org-Fehler " + r.status, "#d80");
+    const jobs = (await r.json()).jobs || [];
+    if (!jobs.length) return zeigeAuto("Keine Jobs gefunden");
+    let schlecht = 0;
+    const zeilen = jobs.map(j => {
+      const ok = j.lastStatus === 1;
+      const alt = j.lastExecution && Date.now() / 1000 - j.lastExecution > 36 * 3600;
+      const nie = !j.lastExecution;
+      if (!ok || alt || nie || j.enabled === false) schlecht++;
+      const wann = nie ? "noch nie" : new Date(j.lastExecution * 1000).toLocaleString("de-DE");
+      const symbol = j.enabled === false ? "⏸️" : ok && !alt && !nie ? "✅" : nie ? "⚠️" : ok ? "⚠️" : "❌";
+      return symbol + " " + j.title + " – " + (ok || nie ? wann : (FEHLER[j.lastStatus] || "Fehler") + ", " + wann);
+    });
+    zeigeAuto((schlecht ? "⚠️ " + schlecht + " von " + jobs.length + " Jobs prüfen" : "✅ Alle " + jobs.length + " Jobs laufen") + "\n" + zeilen.join("\n"), schlecht ? "#d80" : "#1f8f5f");
+  } catch { zeigeAuto("⚠️ cron-job.org nicht erreichbar (oder vom Browser blockiert)", "#d80"); }
 }
 
 $("verbinden").onclick = () => {
   const t = $("token").value.trim();
-  if (!t.startsWith("github_pat_")) return alert("Bitte einen Fine-grained Token verwenden (beginnt mit github_pat_).");
-  schreib("token", t);
+  if (t.length < 10) return alert("Bitte den API-Schlüssel einfügen.");
+  schreib("cronkey", t);
   $("token").value = "";
   status();
 };
 
 document.addEventListener("visibilitychange", () => { if (!document.hidden) status(); });
 status();
+
 let angebot = null;
 if (matchMedia("(display-mode: standalone)").matches) $("install").hidden = true;
 addEventListener("beforeinstallprompt", e => { e.preventDefault(); angebot = e; });
